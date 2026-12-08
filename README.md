@@ -53,6 +53,10 @@ See the runnable [kong](examples/kong/main.go), [cobra](examples/cobra/main.go) 
 2. **Adapter `New(app, ...)`** - parser/command tree with themed help, standard flags, `-V`/`version`, completions, update hook.
 3. **`Program.Run(...)`** - completion preflight, parse, apply `--verbose`/`--quiet`/`--color`, update check, dispatch, hint flush, error → exit code. Pass the result to `os.Exit`.
 
+## Required updates
+
+Set `App.UpdateGrace` to make an outdated build refuse to run once a newer release has been available for that long. Until then every command warns with the time remaining. The `update`, `version`, `help` and completion verbs stay runnable. Users can override the grace period with `<APP>_UPDATE_GRACE` (a Go duration, where `0` turns enforcement off and a positive value opts in even when `UpdateGrace` is zero), and `<APP>_ALLOW_OUTDATED=1` runs an outdated build anyway. Availability is measured from the release's publication time when the lookup reports one (see `notify.WithLatestURL` and `notify.WithReleaseFunc`), otherwise from when the build first learned of it. `Program.Run` enforces it, and tools that dispatch themselves call `Runtime.CheckUpdate` in place of `Runtime.Notify`.
+
 ## Standard flags
 
 Every adapter provides the same trio plus completion management:

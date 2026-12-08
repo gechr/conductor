@@ -176,12 +176,15 @@ func (p *Program) Run(args []string) int {
 	}
 
 	if src, ok := p.cli.(conductor.FlagSource); ok {
-		if err := p.Runtime.ApplyFlags(src.ConductorFlags()); err != nil {
+		if err = p.Runtime.ApplyFlags(src.ConductorFlags()); err != nil {
 			return conductor.ExitCode(err, p.cfg.exitCode)
 		}
 	}
 
-	flush := p.Runtime.Notify(kctx.Command())
+	flush, err := p.Runtime.CheckUpdate(kctx.Command())
+	if err != nil {
+		return conductor.ExitCode(err, p.cfg.exitCode)
+	}
 	var runErr error
 	if !p.cfg.noDispatch {
 		runErr = kctx.Run()

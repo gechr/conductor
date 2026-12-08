@@ -145,7 +145,11 @@ func New(app *conductor.Runtime, root *clilib.Command, opts ...Option) *Program 
 		if err := app.ApplyFlags(p.Flags.ConductorFlags()); err != nil {
 			return ctx, err
 		}
-		p.flush = app.Notify(cmd.Args().First())
+		flush, err := app.CheckUpdate(cmd.Args().First())
+		if err != nil {
+			return ctx, err
+		}
+		p.flush = flush
 		if prev != nil {
 			return prev(ctx, cmd)
 		}

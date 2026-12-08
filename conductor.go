@@ -7,6 +7,7 @@ package conductor
 
 import (
 	"strings"
+	"time"
 
 	"github.com/gechr/clib/help"
 	"github.com/gechr/clib/theme"
@@ -62,6 +63,12 @@ type App struct {
 	// NotifyOnly, when non-empty, restricts the update check to exactly these
 	// command verbs.
 	NotifyOnly []string
+	// UpdateGrace, when positive, makes an outdated build refuse to run once its
+	// pending update has been available for this long, warning on every run
+	// until then (see [notify.Require]). The update-check skip verbs stay
+	// runnable, so the update command can still fix it. Zero keeps the passive
+	// hint only. Users can override it with <APP>_UPDATE_GRACE.
+	UpdateGrace time.Duration
 	// ConflictPolicy overrides Conductor's default of [brew.ConflictUninstall]
 	// for stray non-Homebrew copies found on PATH during a Homebrew update -
 	// stricter than clive's own zero-value default of [brew.ConflictWarn]. Only

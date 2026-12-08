@@ -27,6 +27,9 @@ type Program struct {
 
 	cfg   config
 	flush func()
+	// hooked records the commands whose persistent pre-run hook already runs
+	// the prelude.
+	hooked map[*cobralib.Command]bool
 }
 
 type config struct {
@@ -97,8 +100,12 @@ func WithSelfUpdate() Option {
 
 // New wires Conductor onto root: identity defaults from the App, themed help,
 // persistent standard flags, a -V/--version flag, completion flags, and a
-// chained PersistentPreRunE that applies the standard flags and starts the
-// update notification once the command is resolved. Add subcommands to root
+// chained persistent pre-run hook that applies the standard flags and runs the
+// update check once the command is resolved. Cobra runs only the nearest
+// persistent hook by default, so the prelude is also chained onto every
+// subcommand that declares its own: those in the tree now, and any added later
+// once [Program.Run] executes. A subcommand with its own hook added after New
+// is only covered when executing through Run. Add subcommands to root
 // before or after New; the completion generator is built at Run time.
 func New(app *conductor.Runtime, root *cobralib.Command, opts ...Option) *Program {
 	if root.Use == "" {
@@ -120,6 +127,7 @@ func New(app *conductor.Runtime, root *cobralib.Command, opts ...Option) *Progra
 		Root:       root,
 		Completion: clibcobra.NewCompletion(root),
 		Flags:      &Flags{},
+		hooked:     map[*cobralib.Command]bool{},
 	}
 
 	for _, opt := range opts {
@@ -138,19 +146,63 @@ func New(app *conductor.Runtime, root *cobralib.Command, opts ...Option) *Progra
 		}, p.cfg.helpOptions...)...,
 	))
 
-	prev := root.PersistentPreRunE
-	root.PersistentPreRunE = func(cmd *cobralib.Command, args []string) error {
-		if err := app.ApplyFlags(p.Flags.ConductorFlags()); err != nil {
-			return err
+	p.hook(root)
+	p.hookSubcommands(root)
+
+	return p
+}
+
+// prelude applies the standard flags and runs the update check.
+func (p *Program) prelude(cmd *cobralib.Command) error {
+	if err := p.Runtime.ApplyFlags(p.Flags.ConductorFlags()); err != nil {
+		return err
+	}
+	flush, err := p.Runtime.CheckUpdate(commandVerb(p.Root, cmd))
+	if err != nil {
+		return err
+	}
+	p.flush = flush
+	return nil
+}
+
+// hook chains the prelude in front of c's own persistent pre-run hook, in
+// either form, and gives c one when it has none. Exactly one wrapper runs the
+// prelude per execution, chosen by structure rather than state, so repeated
+// executions each check: by default cobra runs only the nearest persistent
+// hook, so that wrapper owns it, while with [cobralib.EnableTraverseRunHooks]
+// every hook runs root-first and the root's wrapper owns it.
+func (p *Program) hook(c *cobralib.Command) {
+	if p.hooked[c] {
+		return
+	}
+	p.hooked[c] = true
+	prevE, prev := c.PersistentPreRunE, c.PersistentPreRun
+	c.PersistentPreRun = nil
+	c.PersistentPreRunE = func(cmd *cobralib.Command, args []string) error {
+		if c == p.Root || !cobralib.EnableTraverseRunHooks {
+			if err := p.prelude(cmd); err != nil {
+				return err
+			}
 		}
-		p.flush = app.Notify(commandVerb(root, cmd))
-		if prev != nil {
-			return prev(cmd, args)
+		switch {
+		case prevE != nil:
+			return prevE(cmd, args)
+		case prev != nil:
+			prev(cmd, args)
 		}
 		return nil
 	}
+}
 
-	return p
+// hookSubcommands chains the prelude onto every subcommand that declares its
+// own persistent hook, since that hook would otherwise shadow the root's.
+func (p *Program) hookSubcommands(c *cobralib.Command) {
+	for _, sub := range c.Commands() {
+		if sub.PersistentPreRunE != nil || sub.PersistentPreRun != nil {
+			p.hook(sub)
+		}
+		p.hookSubcommands(sub)
+	}
 }
 
 // Run is the one-call happy path: completion preflight, execute, deferred
@@ -172,6 +224,8 @@ func (p *Program) Run(ctx context.Context, args []string) int {
 		}
 	}
 
+	p.flush = nil
+	p.hookSubcommands(p.Root)
 	p.Root.SetArgs(args)
 	err := p.Root.ExecuteContext(ctx)
 	if p.flush != nil {

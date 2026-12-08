@@ -20,19 +20,38 @@ var notifySkipVerbs = []string{"update", "version", "help", "completion", "__com
 // skip verbs or App.NotifySkip, or when App.NotifyOnly is set and does not
 // contain the verb. clive's <APP>_NO_UPDATE_CHECK kill switch still
 // applies underneath.
+//
+// Notify never refuses to run, so it ignores App.UpdateGrace. Tools that
+// dispatch themselves and set UpdateGrace call [Runtime.CheckUpdate] instead.
 func (r *Runtime) Notify(command string) func() {
-	noop := func() {}
-	if r.App.Updater == nil {
-		return noop
+	if !r.notifyEnabled(command) {
+		return func() {}
 	}
-	if r.notifySkipped(command) {
-		return noop
+	return notify.Check(r.App.Updater, r.notifyOptions()...)
+}
+
+// CheckUpdate is [Runtime.Notify] with App.UpdateGrace enforced: it returns
+// a [*notify.OutdatedError] when the build has been outdated for longer than
+// the grace period, in which case the caller must not run the command. The
+// returned flush function is never nil.
+func (r *Runtime) CheckUpdate(command string) (func(), error) {
+	if !r.notifyEnabled(command) {
+		return func() {}, nil
 	}
-	opts := append(
+	return notify.Require(r.App.Updater, r.App.UpdateGrace, r.notifyOptions()...)
+}
+
+// notifyEnabled reports whether the update check runs for command.
+func (r *Runtime) notifyEnabled(command string) bool {
+	return r.App.Updater != nil && !r.notifySkipped(command)
+}
+
+// notifyOptions prepends Conductor's own notify options to App.NotifyOptions.
+func (r *Runtime) notifyOptions() []notify.Option {
+	return append(
 		[]notify.Option{notify.WithCurrentVersion(clive.Current())},
 		r.App.NotifyOptions...,
 	)
-	return notify.Check(r.App.Updater, opts...)
 }
 
 // notifySkipped reports whether the update check is suppressed for the
